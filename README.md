@@ -1,2 +1,8 @@
-# QCUNexusLab1.5
-monitoring system
+# Environment variables example for Laboratory Management System
+
+DB_HOST=localhost
+DB_USER=your_mysql_username
+DB_PASSWORD=your_mysql_password
+DB_NAME=laboratory_management
+JWT_SECRET=your_jwt_secret_key
+PORT=3000

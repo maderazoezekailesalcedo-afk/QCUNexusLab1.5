@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Manage Appointments</title>
+    <link rel="stylesheet" href="css/styles.css" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+    <style>
+        nav {
+            display: flex;
+            justify-content: space-around;
+            background-color: #f8f9fa;
+            padding: 10px;
+        }
+
+        nav div {
+            margin: 0 15px;
+        }
+
+        nav a {
+            text-decoration: none;
+            color: #333;
+            font-weight: bold;
+        }
+
+        nav a:hover {
+            color: #007bff;
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>Manage Appointments</h1>
+        <nav>
+            <div><a href="index.html"><i class="fas fa-home"></i> Home</a></div>
+            <div><a href="patients.html"><i class="fas fa-user-injured"></i> Patients</a></div>
+            <div><a href="doctors.html"><i class="fas fa-user-md"></i> Doctors</a></div>
+            <div><a href="appointments.html"><i class="fas fa-calendar-check"></i> Appointments</a></div>
+            <div><a href="billing.html"><i class="fas fa-file-invoice-dollar"></i> Billing</a></div>
+            <div><a href="tests.html"><i class="fas fa-vials"></i> Tests</a></div>
+            <!-- Inventory link removed as inventory page is removed -->
+        </nav>
+    </header>
+    <main>
+        <h2>Add Appointment</h2>
+        <form id="appointmentForm">
+            <select id="patient_id" required>
+                <option value="" disabled selected>Select Patient</option>
+            </select>
+            <select id="doctor_id" required>
+                <option value="" disabled selected>Select Doctor</option>
+            </select>
+            <input type="date" id="appointment_date" required />
+            <input type="time" id="appointment_time" required />
+            <button type="submit">Add Appointment</button>
+        </form>
+        <div id="appointmentResultMessage"></div>
+        <h2>Appointment List</h2>
+        <ul id="appointmentList"></ul>
+    </main>
+        <script>
+        // Fetch patients and populate patient select dropdown
+        function fetchPatientsForSelect() {
+            const token = localStorage.getItem('token');
+            fetch('/api/patients', {
+                headers: {
+                    'Authorization': 'Bearer ' + token
+                }
+            })
+            .then(response => response.json())
+            .then(data => {
+                const patientSelect = document.getElementById('patient_id');
+                data.forEach(patient => {
+                    const option = document.createElement('option');
+                    option.value = patient.PatientID;
+                    option.textContent = `${patient.Name} (${patient.PatientID})`;
+                    patientSelect.appendChild(option);
+                });
+            })
+            .catch(error => {
+                console.error('Error fetching patients for select:', error);
+            });
+        }
+
+        // Fetch doctors and populate doctor select dropdown
+        function fetchDoctorsForSelect() {
+            const token = localStorage.getItem('token');
+            fetch('/api/doctors', {
+                headers: {
+                    'Authorization': 'Bearer ' + token
+                }
+            })
+            .then(response => response.json())
+            .then(data => {
+                const doctorSelect = document.getElementById('doctor_id');
+                data.forEach(doctor => {
+                    const option = document.createElement('option');
+                    option.value = doctor.DoctorID;
+                    option.textContent = `${doctor.Name} (${doctor.DoctorID})`;
+                    doctorSelect.appendChild(option);
+                });
+            })
+            .catch(error => {
+                console.error('Error fetching doctors for select:', error);
+            });
+        }
+
+        // Fetch appointments list from backend API and display
+        function fetchAppointments() {
+            fetch('/api/appointments')
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('Network response was not ok: ' + response.statusText);
+                }
+                return response.json();
+            })
+            .then(data => {
+                const appointmentList = document.getElementById('appointmentList');
+                if (!appointmentList) {
+                    console.error('Appointment list element not found');
+                    return;
+                }
+                appointmentList.innerHTML = '';
+                data.forEach(appointment => {
+                    const li = document.createElement('li');
+                    li.textContent = `Appointment ${appointment.AppointmentID} - Patient: ${appointment.PatientID} - Doctor: ${appointment.DoctorID} - Date: ${appointment.AppointmentDate} - Time: ${appointment.AppointmentTime}`;
+                    // Add delete button
+                    const deleteButton = document.createElement('button');
+                    deleteButton.textContent = 'Delete';
+                    deleteButton.style.marginLeft = '10px';
+                    deleteButton.addEventListener('click', () => {
+                        deleteAppointment(appointment.AppointmentID);
+                    });
+                    li.appendChild(deleteButton);
+                    appointmentList.appendChild(li);
+                });
+            })
+            .catch(error => {
+                console.error('Error fetching appointments:', error);
+                const appointmentList = document.getElementById('appointmentList');
+                appointmentList.innerHTML = '<li>Error loading appointments list.</li>';
+            });
+        }
+
+        // Delete appointment by AppointmentID
+        function deleteAppointment(appointmentId) {
+            if (!confirm('Are you sure you want to delete this appointment?')) {
+                return;
+            }
+            fetch(`/api/appointments/${appointmentId}`, {
+                method: 'DELETE'
+            })
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('Failed to delete appointment');
+                }
+                return response.json();
+            })
+            .then(data => {
+                alert(data.message);
+                fetchAppointments(); // Refresh list
+            })
+            .catch(error => {
+                alert('Error deleting appointment: ' + error);
+            });
+        }
+
+        // Call fetchAppointments on page load
+        document.addEventListener('DOMContentLoaded', () => {
+            fetchPatientsForSelect();
+            fetchDoctorsForSelect();
+            fetchAppointments();
+        });
+
+        // Handle form submission to add appointment
+        document.getElementById('appointmentForm').addEventListener('submit', function(event) {
+            event.preventDefault();
+
+            const appointmentData = {
+                PatientID: document.getElementById('patient_id').value,
+                DoctorID: document.getElementById('doctor_id').value,
+                AppointmentDate: document.getElementById('appointment_date').value,
+                AppointmentTime: document.getElementById('appointment_time').value,
+                TestID: null,
+                Status: 'Scheduled'
+            };
+
+            fetch('/api/appointments', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(appointmentData)
+            })
+            .then(response => response.json())
+            .then(data => {
+                const resultDiv = document.getElementById('appointmentResultMessage');
+                if (data.error) {
+                    resultDiv.textContent = 'Error: ' + JSON.stringify(data.error);
+                    resultDiv.style.color = 'red';
+                } else {
+                    resultDiv.textContent = 'Appointment added successfully';
+                    resultDiv.style.color = 'green';
+                    fetchAppointments(); // Refresh list
+                    this.reset();
+                }
+            })
+            .catch(error => {
+                const resultDiv = document.getElementById('appointmentResultMessage');
+                resultDiv.textContent = 'Error adding appointment: ' + error.message || error;
+                resultDiv.style.color = 'red';
+            });
+        });
+    </script>
+</body>
+</html>

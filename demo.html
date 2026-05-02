@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Manage Doctors</title>
+    <link rel="stylesheet" href="css/styles.css" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+    <style>
+        nav {
+            display: flex;
+            justify-content: space-around;
+            background-color: #f8f9fa;
+            padding: 10px;
+        }
+
+        nav div {
+            margin: 0 15px;
+        }
+
+        nav a {
+            text-decoration: none;
+            color: #333;
+            font-weight: bold;
+        }
+
+        nav a:hover {
+            color: #007bff;
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>Manage Doctors</h1>
+        <nav>
+            <div><a href="index.html"><i class="fas fa-home"></i> Home</a></div>
+            <div><a href="patients.html"><i class="fas fa-user-injured"></i> Patients</a></div>
+            <div><a href="doctors.html"><i class="fas fa-user-md"></i> Doctors</a></div>
+            <div><a href="appointments.html"><i class="fas fa-calendar-check"></i> Appointments</a></div>
+            <div><a href="billing.html"><i class="fas fa-file-invoice-dollar"></i> Billing</a></div>
+            <div><a href="tests.html"><i class="fas fa-vials"></i> Tests</a></div>
+            <!-- Inventory link removed as inventory page is removed -->
+        </nav>
+    </header>
+    <main>
+        <h2>Add Doctor</h2>
+        <form id="doctorForm">
+            <input type="text" id="doctor_name" placeholder="Name" required />
+            <input type="text" id="specialization" placeholder="Specialization" required />
+            <input type="text" id="doctor_phone" placeholder="Phone" required />
+            <input type="email" id="doctor_email" placeholder="Email" required />
+            <button type="submit">Add Doctor</button>
+        </form>
+        <div id="doctorResultMessage"></div>
+        <h2>Doctor List</h2>
+        <ul id="doctorList"></ul>
+    </main>
+    <script>
+        
+        // Fetch doctors list from backend API and display
+        function fetchDoctors() {
+            fetch('/api/doctors')
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('Network response was not ok: ' + response.statusText);
+                }
+                return response.json();
+            })
+            .then(data => {
+                const doctorList = document.getElementById('doctorList');
+                if (!doctorList) {
+                    console.error('Doctor list element not found');
+                    return;
+                }
+                doctorList.innerHTML = '';
+                data.forEach(doctor => {
+                    const li = document.createElement('li');
+                    li.textContent = `${doctor.Name} - ${doctor.Specialization} - ${doctor.Phone} - ${doctor.Email} `;
+                    // Add delete button
+                    const deleteButton = document.createElement('button');
+                    deleteButton.textContent = 'Delete';
+                    deleteButton.style.marginLeft = '10px';
+                    deleteButton.addEventListener('click', () => {
+                        deleteDoctor(doctor.DoctorID);
+                    });
+                    li.appendChild(deleteButton);
+                    doctorList.appendChild(li);
+                });
+            })
+            .catch(error => {
+                console.error('Error fetching doctors:', error);
+                const doctorList = document.getElementById('doctorList');
+                doctorList.innerHTML = '<li>Error loading doctors list.</li>';
+            });
+        }
+
+        // Delete doctor by DoctorID
+        function deleteDoctor(doctorId) {
+            if (!confirm('Are you sure you want to delete this doctor?')) {
+                return;
+            }
+            fetch(`/api/doctors/${doctorId}`, {
+                method: 'DELETE'
+            })
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('Failed to delete doctor');
+                }
+                return response.json();
+            })
+            .then(data => {
+                alert(data.message);
+                fetchDoctors(); // Refresh list
+            })
+            .catch(error => {
+                alert('Error deleting doctor: ' + error);
+            });
+        }
+
+        // Call fetchDoctors on page load
+        document.addEventListener('DOMContentLoaded', fetchDoctors);
+
+        // Handle form submission to add doctor
+        document.getElementById('doctorForm').addEventListener('submit', function(event) {
+            event.preventDefault();
+
+            const doctorData = {
+                Name: document.getElementById('doctor_name').value,
+                Specialization: document.getElementById('specialization').value,
+                Phone: document.getElementById('doctor_phone').value,
+                Email: document.getElementById('doctor_email').value
+            };
+
+            fetch('/api/doctors', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(doctorData)
+            })
+            .then(response => response.json())
+            .then(data => {
+                const resultDiv = document.getElementById('doctorResultMessage');
+                if (data.error) {
+                    resultDiv.textContent = 'Error: ' + data.error;
+                    resultDiv.style.color = 'red';
+                } else {
+                    resultDiv.textContent = 'Doctor added successfully';
+                    resultDiv.style.color = 'green';
+                    fetchDoctors(); // Refresh list
+                    this.reset();
+                }
+            })
+            .catch(error => {
+                const resultDiv = document.getElementById('doctorResultMessage');
+                resultDiv.textContent = 'Error adding doctor: ' + error;
+                resultDiv.style.color = 'red';
+            });
+        });
+    </script>
+</body>
+</html>

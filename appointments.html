@@ -1,0 +1,668 @@
+// server.js
+// Helper function to generate unique 5-character alphanumeric ID
+function generateUniqueId() {
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    let id = '';
+    for (let i = 0; i < 5; i++) {
+        id += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    return id;
+}
+
+function fetchPatients() {
+    fetch('/api/patients')
+    .then(response => {
+        if (!response.ok) {
+            throw new Error('Network response was not ok: ' + response.statusText);
+        }
+        return response.json();
+    })
+    .then(data => {
+        const patientList = document.getElementById('patientList');
+        if (!patientList) {
+            console.error('Patient list element not found');
+            return;
+        }
+        patientList.innerHTML = '';
+        data.forEach(patient => {
+            const li = document.createElement('li');
+            li.textContent = `${patient.Name} - ${patient.Phone} - ${patient.Email} `;
+            // Add delete button
+            const deleteButton = document.createElement('button');
+            deleteButton.textContent = 'Delete';
+            deleteButton.style.marginLeft = '10px';
+            deleteButton.addEventListener('click', () => {
+                deletePatient(patient.PatientID);
+            });
+            li.appendChild(deleteButton);
+            patientList.appendChild(li);
+        });
+    })
+    .catch(error => {
+        console.error('Error fetching patients:', error);
+        const patientList = document.getElementById('patientList');
+        patientList.innerHTML = '<li>Error loading patients list.</li>';
+    });
+}
+// Add imports for bcrypt and jsonwebtoken
+// JWT authentication middleware
+function authenticateToken(req, res, next) {
+    // Get token from headers
+    const authHeader = req.headers['authorization'];
+    const token = authHeader && authHeader.split(' ')[1];
+    if (!token) return res.status(401).json({ error: 'Access denied. No token provided.' });
+
+    jwt.verify(token, JWT_SECRET, (err, user) => {
+        if (err) return res.status(403).json({ error: 'Invalid token.' });
+        req.user = user;
+        next();
+    });
+}
+
+const express = require('express');
+const mysql = require('mysql2');
+const bodyParser = require('body-parser');
+const cors = require('cors');
+const bcrypt = require('bcrypt');
+const jwt = require('jsonwebtoken');
+
+const app = express();
+const port = 3000;
+
+// Secret key for JWT
+const JWT_SECRET = 'your_jwt_secret_key'; // Replace with a secure key in production
+
+// Middleware
+app.use(cors());
+app.use(bodyParser.json());
+const path = require('path');
+
+ /*
+ // Serve static files from the static directory with authentication check
+ app.use((req, res, next) => {
+     const publicPaths = ['/login.html', '/register.html', '/api/login', '/api/register', '/'];
+     if (
+         publicPaths.includes(req.path) ||
+         req.path.startsWith('/api/login') ||
+         req.path.startsWith('/api/register') ||
+         req.path.startsWith('/css/') ||
+         req.path.startsWith('/js/') ||
+         req.path.startsWith('/images/')
+     ) {
+         return next();
+     }
+     // Check for token in headers or cookies (for simplicity, check headers here)
+     const authHeader = req.headers['authorization'];
+     const token = authHeader && authHeader.split(' ')[1];
+     if (!token) {
+         // Redirect to login page if not authenticated
+         return res.redirect('/login.html');
+     }
+     jwt.verify(token, JWT_SECRET, (err, user) => {
+         if (err) {
+             return res.redirect('/login.html');
+         }
+         req.user = user;
+         next();
+     });
+ });
+ */
+
+app.get('/', (req, res) => {
+    res.sendFile(path.join(__dirname, 'static', 'index.html'));
+});
+
+app.use(express.static('static'));
+
+// Redirect root URL to index.html explicitly
+app.get('/', (req, res) => {
+    res.sendFile(path.join(__dirname, 'static', 'index.html'));
+});
+
+// POST /api/register endpoint
+app.post('/api/register', async (req, res) => {
+    const { username, password } = req.body;
+    if (!username || !password) {
+        return res.status(400).json({ error: 'Username and password are required' });
+    }
+    try {
+        // Check if user already exists
+        const checkSql = 'SELECT * FROM users WHERE Username = ?';
+        db.query(checkSql, [username], async (err, results) => {
+            if (err) {
+                console.error('Error checking user existence:', err);
+                return res.status(500).json({ error: 'Database error' });
+            }
+            if (results.length > 0) {
+                return res.status(400).json({ error: 'Username already exists' });
+            }
+            // Hash password
+            const hashedPassword = await bcrypt.hash(password, 10);
+            // Insert new user
+            const insertSql = 'INSERT INTO users (Username, PasswordHash) VALUES (?, ?)';
+            db.query(insertSql, [username, hashedPassword], (insertErr, insertResult) => {
+                if (insertErr) {
+                    console.error('Error inserting user:', insertErr);
+                    return res.status(500).json({ error: 'Database error' });
+                }
+                res.status(201).json({ message: 'User registered successfully' });
+            });
+        });
+    } catch (error) {
+        console.error('Error in registration:', error);
+        res.status(500).json({ error: 'Internal server error' });
+    }
+});
+
+// POST /api/login endpoint
+app.post('/api/login', (req, res) => {
+    const { username, password } = req.body;
+    if (!username || !password) {
+        return res.status(400).json({ error: 'Username and password are required' });
+    }
+    const sql = 'SELECT * FROM users WHERE Username = ?';
+    db.query(sql, [username], async (err, results) => {
+        if (err) {
+            console.error('Error fetching user:', err);
+            return res.status(500).json({ error: 'Database error' });
+        }
+        if (results.length === 0) {
+            return res.status(401).json({ error: 'Invalid username or password' });
+        }
+        const user = results[0];
+        const match = await bcrypt.compare(password, user.PasswordHash);
+        if (!match) {
+            return res.status(401).json({ error: 'Invalid username or password' });
+        }
+        // Generate JWT token
+        const token = jwt.sign({ userId: user.UserID, username: user.Username }, JWT_SECRET, { expiresIn: '1h' });
+        res.json({ message: 'Login successful', token });
+    });
+});
+
+// Protect API endpoints with authentication middleware
+// Example: protect /api/patients endpoint
+app.get('/api/patients', authenticateToken, (req, res) => {
+    console.log('GET /api/patients called');
+    db.query('SELECT * FROM patient', (err, results) => {
+        if (err) {
+            console.error('Error fetching patients:', err);
+            return res.status(500).json({ error: err });
+        }
+        console.log('Patients fetched:', results.length);
+        res.json(results);
+    });
+});
+
+// Similarly, protect other API endpoints by adding authenticateToken middleware
+
+// For brevity, only showing one example here. You should add authenticateToken to all API routes that require authentication.
+
+
+// MySQL connection
+const db = mysql.createConnection({
+    host: 'localhost',
+    user: 'sg', // Replace with your MySQL username
+    password: 'sg', // Replace with your MySQL password
+    database: 'laboratory_management'
+});
+
+db.connect((err) => {
+    if (err) {
+        console.error('Error connecting to MySQL:', err);
+        return;
+    }
+    console.log('Connected to MySQL database');
+});
+
+// API endpoint to get all patients
+app.get('/api/patients', (req, res) => {
+    console.log('GET /api/patients called');
+    db.query('SELECT * FROM patient', (err, results) => {
+        if (err) {
+            console.error('Error fetching patients:', err);
+            return res.status(500).json({ error: err });
+        }
+        console.log('Patients fetched:', results.length);
+        res.json(results);
+    });
+});
+
+// API endpoint to add a new patient
+app.post('/api/patients', (req, res) => {
+    console.log('POST /api/patients called with body:', req.body);
+    let { PatientID, Name, Age, Gender, Phone, Address } = req.body;
+    if (!PatientID) {
+        PatientID = generateUniqueId();
+    }
+    const sql = 'INSERT INTO patient (PatientID, Name, Age, Gender, Phone, Address) VALUES (?, ?, ?, ?, ?, ?)';
+    db.query(sql, [PatientID, Name, Age, Gender, Phone, Address], (err, result) => {
+        if (err) {
+            console.error('Error adding patient:', err);
+            return res.status(500).json({ error: err });
+        }
+        console.log('Patient added with ID:', PatientID);
+        res.status(201).json({ message: 'Patient added successfully', patientId: PatientID });
+    });
+});
+
+// API endpoint to get all doctors
+app.get('/api/doctors', (req, res) => {
+    db.query('SELECT * FROM doctor', (err, results) => {
+        if (err) {
+            return res.status(500).json({ error: err });
+        }
+        res.json(results);
+    });
+});
+
+// API endpoint to add a new doctor
+app.post('/api/doctors', (req, res) => {
+    let { DoctorID, Name, Specialization, Phone, Email } = req.body;
+    if (!DoctorID) {
+        DoctorID = generateUniqueId();
+    }
+    const sql = 'INSERT INTO doctor (DoctorID, Name, Specialization, Phone, Email) VALUES (?, ?, ?, ?, ?)';
+    db.query(sql, [DoctorID, Name, Specialization, Phone, Email], (err, result) => {
+        if (err) {
+            return res.status(500).json({ error: err });
+        }
+        res.status(201).json({ message: 'Doctor added successfully', doctorId: DoctorID });
+    });
+});
+
+// API endpoint to get all appointments
+app.get('/api/appointments', (req, res) => {
+    db.query('SELECT * FROM appointment', (err, results) => {
+        if (err) {
+            return res.status(500).json({ error: err });
+        }
+        res.json(results);
+    });
+});
+
+// API endpoint to add a new appointment
+app.post('/api/appointments', (req, res) => {
+    let { AppointmentID, DoctorID, PatientID, TestID, AppointmentDate, Status, AppointmentTime } = req.body;
+    if (!AppointmentID) {
+        AppointmentID = generateUniqueId();
+    }
+    const sql = 'INSERT INTO appointment (AppointmentID, DoctorID, PatientID, TestID, AppointmentDate, Status, AppointmentTime) VALUES (?, ?, ?, ?, ?, ?, ?)';
+    db.query(sql, [AppointmentID, DoctorID, PatientID, TestID, AppointmentDate, Status, AppointmentTime], (err, result) => {
+        if (err) {
+            return res.status(500).json({ error: err });
+        }
+        res.status(201).json({ message: 'Appointment added successfully', appointmentId: AppointmentID });
+    });
+});
+
+// API endpoint to get all billing records
+app.get('/api/billing', (req, res) => {
+    db.query('SELECT * FROM billing_new', (err, results) => {
+        if (err) {
+            return res.status(500).json({ error: err });
+        }
+        res.json(results);
+    });
+});
+
+function generateUniqueId() {
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    let id = '';
+    for (let i = 0; i < 5; i++) {
+        id += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    return id;
+}
+
+
+app.get('/api/billing', (req, res) => {
+    const sql = `
+        SELECT b.BillID, b.PatientID, b.TotalAmount, b.PaymentStatus, p.Name AS PatientName
+        FROM billing_new b
+        INNER JOIN patient p ON b.PatientID = p.PatientID
+    `;
+    db.query(sql, (err, results) => {
+        if (err) {
+            console.error('Error fetching billing records:', err);
+            return res.status(500).json({ error: err });
+        }
+        res.json(results);
+    });
+});
+
+// API endpoint to add a new billing record
+app.post('/api/billing', (req, res) => {
+    let { PatientID, TotalAmount, PaymentStatus } = req.body;
+    if (!PaymentStatus) {
+        PaymentStatus = 'Pending';
+    }
+    const BillID = generateUniqueId();
+    const sql = 'INSERT INTO billing_new (BillID, PatientID, TotalAmount, PaymentStatus) VALUES (?, ?, ?, ?)';
+    db.query(sql, [BillID, PatientID, TotalAmount, PaymentStatus], (err, result) => {
+        if (err) {
+            return res.status(500).json({ error: err });
+        }
+        res.status(201).json({ message: 'Billing record added successfully', BillID });
+    });
+});
+
+// API endpoint to get all tests
+app.get('/api/tests', (req, res) => {
+    db.query('SELECT * FROM test', (err, results) => {
+        if (err) {
+            return res.status(500).json({ error: err });
+        }
+        res.json(results);
+    });
+});
+
+// API endpoint to add a new test
+app.post('/api/tests', (req, res) => {
+    let { TestID, TestName, Cost } = req.body;
+    if (!TestID) {
+        TestID = generateUniqueId();
+    }
+    const sql = 'INSERT INTO test (TestID, TestName, Cost) VALUES (?, ?, ?)';
+    db.query(sql, [TestID, TestName, Cost], (err, result) => {
+        if (err) {
+            return res.status(500).json({ error: err });
+        }
+        res.status(201).json({ message: 'Test added successfully', testId: TestID });
+    });
+});
+
+// API endpoint to get all inventory items
+app.get('/api/inventory', (req, res) => {
+    db.query('SELECT * FROM inventory', (err, results) => {
+        if (err) {
+            return res.status(500).json({ error: err });
+        }
+        res.json(results);
+    });
+});
+
+// API endpoint to add a new inventory item
+app.post('/api/inventory', (req, res) => {
+    let { ItemID, ItemName, Quantity, Supplier } = req.body;
+    if (!ItemID) {
+        ItemID = generateUniqueId();
+    }
+    const sql = 'INSERT INTO inventory (ItemID, ItemName, Quantity, Supplier) VALUES (?, ?, ?, ?)';
+    db.query(sql, [ItemID, ItemName, Quantity, Supplier], (err, result) => {
+        if (err) {
+            return res.status(500).json({ error: err });
+        }
+        res.status(201).json({ message: 'Inventory item added successfully', itemId: ItemID });
+    });
+});
+
+// Test database connection endpoint
+app.get('/api/test-db', (req, res) => {
+    db.query('SELECT 1', (err, results) => {
+        if (err) {
+            console.error('Database connection test failed:', err);
+            return res.status(500).json({ error: 'Database connection failed', details: err });
+        }
+        console.log('Database connection test successful');
+        res.json({ message: 'Database connection successful', results });
+    });
+});
+
+// New API endpoint to get all patients billing using stored procedure
+app.get('/api/patients-billing', (req, res) => {
+    const sql = 'CALL GetAllPatientsBilling()';
+    db.query(sql, (err, results) => {
+        if (err) {
+            console.error('Error calling GetAllPatientsBilling:', err);
+            return res.status(500).json({ error: err });
+        }
+        // results[0] contains the result set
+        res.json(results[0]);
+    });
+});
+
+// New API endpoint to get doctor appointments by doctor ID using stored procedure
+app.get('/api/doctor-appointments/:doctorId', (req, res) => {
+    const doctorId = req.params.doctorId;
+    const sql = 'CALL GetDoctorAppointments(?)';
+    db.query(sql, [doctorId], (err, results) => {
+        if (err) {
+            console.error('Error calling GetDoctorAppointments:', err);
+            return res.status(500).json({ error: err });
+        }
+        res.json(results[0]);
+    });
+});
+
+// New API endpoint to get patient lab results by patient ID using stored procedure
+app.get('/api/patient-lab-results/:patientId', (req, res) => {
+    const patientId = req.params.patientId;
+    const sql = 'CALL GetPatientLabResults(?)';
+    db.query(sql, [patientId], (err, results) => {
+        if (err) {
+            console.error('Error calling GetPatientLabResults:', err);
+            return res.status(500).json({ error: err });
+        }
+        res.json(results[0]);
+    });
+});
+
+// New API endpoint to get all staff roles using stored procedure
+app.get('/api/staff-roles', (req, res) => {
+    const sql = 'CALL GetAllStaffRoles()';
+    db.query(sql, (err, results) => {
+        if (err) {
+            console.error('Error calling GetAllStaffRoles:', err);
+            return res.status(500).json({ error: err });
+        }
+        res.json(results[0]);
+    });
+});
+
+// API endpoint to get all pitfalls
+app.get('/api/pitfalls', (req, res) => {
+    db.query('SELECT * FROM pitfalls', (err, results) => {
+        if (err) {
+            console.error('Error fetching pitfalls:', err);
+            return res.status(500).json({ error: err });
+        }
+        res.json(results);
+    });
+});
+
+// API endpoint to add a new pitfall
+app.post('/api/pitfalls', (req, res) => {
+    let { PitfallID, PatientID, TestID, Description, DateIdentified, Severity, Status } = req.body;
+    if (!PitfallID) {
+        PitfallID = generateUniqueId();
+    }
+    const sql = 'INSERT INTO pitfalls (PitfallID, PatientID, TestID, Description, DateIdentified, Severity, Status) VALUES (?, ?, ?, ?, ?, ?, ?)';
+    db.query(sql, [PitfallID, PatientID, TestID, Description, DateIdentified, Severity, Status], (err, result) => {
+        if (err) {
+            console.error('Error adding pitfall:', err);
+            return res.status(500).json({ error: err });
+        }
+        res.status(201).json({ message: 'Pitfall added successfully', pitfallId: PitfallID });
+    });
+});
+
+// API endpoint to get pitfalls by patient using view
+app.get('/api/pitfalls-by-patient/:patientId', (req, res) => {
+    const patientId = req.params.patientId;
+    const sql = 'SELECT * FROM ViewPitfallsByPatient WHERE PatientID = ?';
+    db.query(sql, [patientId], (err, results) => {
+        if (err) {
+            console.error('Error fetching pitfalls by patient:', err);
+            return res.status(500).json({ error: err });
+        }
+        res.json(results);
+    });
+});
+
+// API endpoint to get active pitfalls using view
+app.get('/api/active-pitfalls', (req, res) => {
+    const sql = 'SELECT * FROM ViewActivePitfalls';
+    db.query(sql, (err, results) => {
+        if (err) {
+            console.error('Error fetching active pitfalls:', err);
+            return res.status(500).json({ error: err });
+        }
+        res.json(results);
+    });
+});
+
+// API endpoint to get pitfalls summary using view
+app.get('/api/pitfalls-summary', (req, res) => {
+    const sql = 'SELECT * FROM ViewPitfallsSummary';
+    db.query(sql, (err, results) => {
+        if (err) {
+            console.error('Error fetching pitfalls summary:', err);
+            return res.status(500).json({ error: err });
+        }
+        res.json(results);
+    });
+});
+
+// DELETE endpoint to delete a patient by PatientID
+app.delete('/api/patients/:PatientID', (req, res) => {
+    const patientId = req.params.PatientID;
+    const sql = 'DELETE FROM patient WHERE PatientID = ?';
+    db.query(sql, [patientId], (err, result) => {
+        if (err) {
+            console.error('Error deleting patient:', err);
+            return res.status(500).json({ error: err });
+        }
+        if (result.affectedRows === 0) {
+            return res.status(404).json({ message: 'Patient not found' });
+        }
+        res.json({ message: 'Patient deleted successfully' });
+    });
+});
+
+// DELETE endpoint to delete a doctor by DoctorID
+app.delete('/api/doctors/:DoctorID', (req, res) => {
+    const doctorId = req.params.DoctorID;
+    // Check if doctor has any appointments
+    const checkSql = 'SELECT COUNT(*) AS count FROM appointment WHERE DoctorID = ?';
+    db.query(checkSql, [doctorId], (checkErr, checkResult) => {
+        if (checkErr) {
+            console.error('Error checking doctor appointments:', checkErr);
+            return res.status(500).json({ error: checkErr });
+        }
+        if (checkResult[0].count > 0) {
+            return res.status(400).json({ error: 'Cannot delete doctor because there are existing appointments referencing this doctor.' });
+        }
+        // Proceed to delete doctor
+        const deleteSql = 'DELETE FROM doctor WHERE DoctorID = ?';
+        db.query(deleteSql, [doctorId], (deleteErr, deleteResult) => {
+            if (deleteErr) {
+                console.error('Error deleting doctor:', deleteErr);
+                return res.status(500).json({ error: deleteErr });
+            }
+            if (deleteResult.affectedRows === 0) {
+                return res.status(404).json({ message: 'Doctor not found' });
+            }
+            res.json({ message: 'Doctor deleted successfully' });
+        });
+    });
+});
+
+// DELETE endpoint to delete an appointment by AppointmentID
+app.delete('/api/appointments/:AppointmentID', (req, res) => {
+    const appointmentId = req.params.AppointmentID;
+    const sql = 'DELETE FROM appointment WHERE AppointmentID = ?';
+    db.query(sql, [appointmentId], (err, result) => {
+        if (err) {
+            console.error('Error deleting appointment:', err);
+            return res.status(500).json({ error: err });
+        }
+        if (result.affectedRows === 0) {
+            return res.status(404).json({ message: 'Appointment not found' });
+        }
+        res.json({ message: 'Appointment deleted successfully' });
+    });
+});
+
+// DELETE endpoint to delete a billing record by BillingID
+app.delete('/api/billing/:BillingID', (req, res) => {
+    const billingId = req.params.BillingID;
+    const sql = 'DELETE FROM billing_new WHERE BillID = ?';
+    db.query(sql, [billingId], (err, result) => {
+        if (err) {
+            console.error('Error deleting billing record:', err);
+            return res.status(500).json({ error: err });
+        }
+        if (result.affectedRows === 0) {
+            return res.status(404).json({ message: 'Billing record not found' });
+        }
+        res.json({ message: 'Billing record deleted successfully' });
+    });
+});
+
+// DELETE endpoint to delete a test by TestID with foreign key constraint check
+app.delete('/api/tests/:TestID', (req, res) => {
+    const testId = req.params.TestID;
+    // Check if test is referenced in labresult table
+    const checkSql = 'SELECT COUNT(*) AS count FROM labresult WHERE TestID = ?';
+    db.query(checkSql, [testId], (checkErr, checkResult) => {
+        if (checkErr) {
+            console.error('Error checking test references:', checkErr);
+            return res.status(500).json({ error: checkErr });
+        }
+        if (checkResult[0].count > 0) {
+            return res.status(400).json({ error: 'Cannot delete test because it is referenced in lab results.' });
+        }
+        // Proceed to delete test
+        const deleteSql = 'DELETE FROM test WHERE TestID = ?';
+        db.query(deleteSql, [testId], (deleteErr, deleteResult) => {
+            if (deleteErr) {
+                console.error('Error deleting test:', deleteErr);
+                return res.status(500).json({ error: deleteErr });
+            }
+            if (deleteResult.affectedRows === 0) {
+                return res.status(404).json({ message: 'Test not found' });
+            }
+            res.json({ message: 'Test deleted successfully' });
+        });
+    });
+});
+
+// DELETE endpoint to delete an inventory item by ItemID
+app.delete('/api/inventory/:ItemID', (req, res) => {
+    const itemId = req.params.ItemID;
+    const sql = 'DELETE FROM inventory WHERE ItemID = ?';
+    db.query(sql, [itemId], (err, result) => {
+        if (err) {
+            console.error('Error deleting inventory item:', err);
+            return res.status(500).json({ error: err });
+        }
+        if (result.affectedRows === 0) {
+            return res.status(404).json({ message: 'Inventory item not found' });
+        }
+        res.json({ message: 'Inventory item deleted successfully' });
+    });
+});
+
+// DELETE endpoint to delete a pitfall by PitfallID
+app.delete('/api/pitfalls/:PitfallID', (req, res) => {
+    const pitfallId = req.params.PitfallID;
+    const sql = 'DELETE FROM pitfalls WHERE PitfallID = ?';
+    db.query(sql, [pitfallId], (err, result) => {
+        if (err) {
+            console.error('Error deleting pitfall:', err);
+            return res.status(500).json({ error: err });
+        }
+        if (result.affectedRows === 0) {
+            return res.status(404).json({ message: 'Pitfall not found' });
+        }
+        res.json({ message: 'Pitfall deleted successfully' });
+    });
+});
+
+
+
+// Start the server listening on all interfaces to allow external access
+app.listen(port, '0.0.0.0', () => {
+    console.log(`Server running at http://0.0.0.0:${port}`);
+});
